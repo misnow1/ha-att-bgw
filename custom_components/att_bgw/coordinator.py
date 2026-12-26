@@ -123,8 +123,10 @@ class BgwCoordinator(DataUpdateCoordinator[BgwData]):
             lan = parse_lan(pages["lanstatistics"])
             devices = {d.mac: d for d in parse_devices(pages["devices"])}
         except (aiohttp.ClientError, TimeoutError) as err:
+            self._forget_nat()
             raise UpdateFailed(f"Gateway at {self.host} not reachable: {err}") from err
         except ParseError as err:
+            self._forget_nat()
             raise UpdateFailed(f"Unexpected page from {self.host}: {err}") from err
 
         data = BgwData(sysinfo, broadband, lan, devices, names={})
@@ -159,6 +161,10 @@ class BgwCoordinator(DataUpdateCoordinator[BgwData]):
         previous = self.data.last_boot if self.data else None
         # page timing jitters by a few seconds; keep the old value unless it really moved
         data.last_boot = previous if previous and abs(boot - previous) < timedelta(minutes=2) else boot
+
+    def _forget_nat(self) -> None:
+        """After an outage the last counts are old: drop them and read again with the next good poll."""
+        self._nat, self._nat_due = None, 0.0
 
     def _start_nat_read(self) -> None:
         """Read the session counts in the background, less often than the open pages, so a slow

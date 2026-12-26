@@ -53,7 +53,7 @@ On the gateway device:
 | WAN IPv4 address | diagnostic; attributes: gateway, DNS, MTU, network type |
 | WAN IPv6 address | diagnostic, disabled by default |
 | Last boot | diagnostic timestamp |
-| NAT sessions in use / available / used % | needs the access code; read every 5 minutes. "Available" is the gateway's word for the size of the table, not the free slots |
+| NAT sessions in use / available / used % | needs the access code; read about every 5 minutes. "Available" is the gateway's word for the size of the table, not the free slots |
 | LAN port 1-4 (binary sensors) | diagnostic; link state and speed |
 | WAN receive/transmit errors and drops | diagnostic, disabled by default |
 
@@ -98,7 +98,7 @@ Other models are added with "(untested model)" in their title. If a page layout 
 
 ## How it works
 
-Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and `devices.ha` from `http://<gateway>/cgi-bin/`, one page at a time, because the gateway's web server is slow under parallel requests. With an access code, it also reads `nattable.ha` every 5 minutes (or at the polling interval, if that is longer), in the background so a slow table page doesn't delay setup. The only thing it ever posts is the login form. The login follows [pallemannen/hass-scrape-att-gateway](https://github.com/pallemannen/hass-scrape-att-gateway) (MIT). The parser (`custom_components/att_bgw/parser.py`) has no Home Assistant dependencies and is tested against sanitized pages from a real gateway (`tests/`).
+Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and `devices.ha` from `http://<gateway>/cgi-bin/`, one page at a time, because the gateway's web server is slow under parallel requests. With an access code, it also reads `nattable.ha` on the first poll after 5 minutes have passed (so every 5 minutes at the default interval), in the background so a slow table page doesn't delay setup. The only thing it ever posts is the login form. The login follows [pallemannen/hass-scrape-att-gateway](https://github.com/pallemannen/hass-scrape-att-gateway) (MIT). The parser (`custom_components/att_bgw/parser.py`) has no Home Assistant dependencies and is tested against sanitized pages from a real gateway (`tests/`).
 
 ## Troubleshooting
 

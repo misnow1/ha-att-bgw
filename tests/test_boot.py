@@ -130,6 +130,81 @@ async def refresh_nat(hass: core.HomeAssistant, coordinator) -> None:
     await settle(hass)
 
 
+async def check_nat_task(hass: core.HomeAssistant, entry: config_entries.ConfigEntry, gateway: dict) -> None:
+    """The background read: outages, one request at a time, its deadline and unload."""
+    coordinator_module = "custom_components.att_bgw.coordinator"
+    coordinator = entry.runtime_data
+
+    # an outage: the count from before it must not come back as current
+    with patch(f"{coordinator_module}.fetch_page", AsyncMock(side_effect=TimeoutError)):
+        await coordinator.async_refresh()
+    expect_problem("Error fetching")
+    gateway["hold"] = asyncio.Event()
+    await coordinator.async_refresh()
+    fail_if(state(hass, entry, "nat_sessions_in_use") != "unavailable", "NAT count from before an outage shown")
+
+    # while that read is held: no second read, and the next poll waits its turn
+    task = coordinator._nat_task
+    coordinator._nat_due = 0
+    coordinator._start_nat_read()
+    fail_if(coordinator._nat_task is not task, "a second NAT read started while one was running")
+    poll = asyncio.create_task(coordinator.async_refresh())
+    await asyncio.wait([poll], timeout=0.2)
+    fail_if(poll.done(), "polled the gateway during a NAT read")
+    gateway["hold"].set()
+    await poll
+    await settle(hass)
+    fail_if(state(hass, entry, "nat_sessions_in_use") != "510", "NAT count not back after an outage")
+
+    # one deadline for the whole read, when polling and in a config flow
+    gateway["hold"] = asyncio.Event()
+    with patch(f"{coordinator_module}.NAT_TIMEOUT", 0.1):
+        await refresh_nat_without_waiting(coordinator)
+        await asyncio.wait([coordinator._nat_task], timeout=5)
+    fail_if(not coordinator._nat_task.done(), "a hung NAT read has no deadline")
+    expect_problem("Could not read the NAT table")
+
+    flow = hass.config_entries.flow
+    reconfigure = await flow.async_init(DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id})
+    with patch("custom_components.att_bgw.config_flow.NAT_TIMEOUT", 0.1):
+        check = asyncio.create_task(flow.async_configure(
+            reconfigure["flow_id"], {"host": "gw.test", "access_code": "changed"}
+        ))
+        await asyncio.wait([check], timeout=5)
+    fail_if(not check.done() or check.result().get("errors") != {"base": "cannot_connect"},
+            "a hung config flow login has no deadline")
+    gateway["hold"].set()
+    gateway["hold"] = None
+
+    # re-authentication works while that Reconfigure dialog is still open
+    reauth = await flow.async_init(
+        DOMAIN, context={"source": "reauth", "entry_id": entry.entry_id, "unique_id": entry.unique_id}, data=entry.data
+    )
+    result = await flow.async_configure(reauth["flow_id"], {"access_code": "changed"})
+    await settle(hass)
+    fail_if(result.get("reason") != "reauth_successful", f"reauth beside a reconfigure dialog gave {result}")
+    flow.async_abort(reconfigure["flow_id"])
+
+    # unloading cancels a read in flight
+    gateway["hold"] = asyncio.Event()
+    coordinator = entry.runtime_data
+    await refresh_nat_without_waiting(coordinator)
+    task = coordinator._nat_task
+    await hass.config_entries.async_unload(entry.entry_id)
+    await asyncio.wait([task], timeout=1)
+    fail_if(not task.cancelled(), "unload left the NAT read running")
+    gateway["hold"].set()
+    gateway["hold"] = None
+    await hass.config_entries.async_setup(entry.entry_id)
+    await settle(hass)
+
+
+async def refresh_nat_without_waiting(coordinator) -> None:
+    coordinator._nat_due = 0
+    await coordinator.async_refresh()
+    await asyncio.sleep(0.05)  # let the read reach the gateway
+
+
 async def check_nat(hass: core.HomeAssistant, fixtures: Path, factory: MagicMock) -> None:
     """Config flow, NAT sensors, a failing NAT page, a rejected code and re-authentication."""
     gateway = {"code": CODE, "broken": False, "reads": 0, "hold": None}
@@ -216,6 +291,8 @@ async def check_nat(hass: core.HomeAssistant, fixtures: Path, factory: MagicMock
         await settle(hass)
         fail_if(result.get("reason") != "reconfigure_successful", f"reconfigure gave {result}")
         fail_if(entry.data.get("access_code") != "changed", "reconfigure without a code lost the stored one")
+
+        await check_nat_task(hass, entry, gateway)
 
         options = await hass.config_entries.options.async_init(entry.entry_id)
         before = entry.runtime_data

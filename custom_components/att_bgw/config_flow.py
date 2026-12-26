@@ -3,6 +3,7 @@ the Device Access Code, checked by logging in."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
@@ -32,6 +33,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TRACK_NEW,
     DOMAIN,
+    NAT_TIMEOUT,
     TESTED_MODELS,
 )
 from .coordinator import fetch_sysinfo
@@ -49,7 +51,9 @@ class BgwConfigFlow(ConfigFlow, domain=DOMAIN):
             self.hass, auto_cleanup=False, cookie_jar=aiohttp.CookieJar(unsafe=True)
         )
         try:
-            parse_nat(await GatewayClient(session, host, code).fetch_nat_page())
+            async with asyncio.timeout(NAT_TIMEOUT):  # the same limit as when polling
+                page = await GatewayClient(session, host, code).fetch_nat_page()
+            parse_nat(page)
         except AccessCodeRejected:
             return "invalid_auth"
         except (LoginError, ParseError):
@@ -120,7 +124,8 @@ class BgwConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 # the stored address could belong to another device by now
-                await self.async_set_unique_id(info.serial)
+                # an open Reconfigure dialog for this gateway must not block this one
+                await self.async_set_unique_id(info.serial, raise_on_progress=False)
                 self._abort_if_unique_id_mismatch(reason="wrong_device")
                 if error := await self._check_code(host, code):
                     errors["base"] = error
