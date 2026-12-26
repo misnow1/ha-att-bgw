@@ -62,6 +62,17 @@ def test_devices():
     assert len(first.ipv6) == 2
 
 
+def test_nat():
+    nat = p.parse_nat(page("nattable"))
+    assert (nat.available, nat.in_use, nat.used_percent) == (8192, 510, 6.2)
+    for bad in ("<html>Access Code Required</html>", page("nattable").replace("in use", "busy")):
+        try:
+            p.parse_nat(bad)
+        except p.ParseError:
+            continue
+        raise AssertionError("parse_nat accepted a page without the session summary")
+
+
 def test_names_and_bad_pages():
     row = '<th scope="row">{}</th><td>{}</td>'
     html_ = "LAN-side device" + "".join(

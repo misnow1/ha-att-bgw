@@ -3,27 +3,39 @@
     "step": {
       "user": {
         "title": "AT&T BGW gateway",
-        "description": "Address of your BGW210 / BGW320 gateway. The status pages it reads need no password.",
+        "description": "Address of your BGW210 / BGW320 gateway. The status pages need no password. To also get NAT session sensors, enter the Device Access Code printed on the gateway.",
         "data": {
-          "host": "Gateway address"
+          "host": "Gateway address",
+          "access_code": "Device Access Code (optional)"
         }
       },
       "reconfigure": {
-        "title": "Gateway address",
-        "description": "Change the address Home Assistant uses to reach the gateway.",
+        "title": "Gateway settings",
+        "description": "Change the address or the Device Access Code. Leave the code empty to keep the current one. To remove a stored code, delete the integration and add it again.",
         "data": {
-          "host": "Gateway address"
+          "host": "Gateway address",
+          "access_code": "Device Access Code (optional)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Device Access Code",
+        "description": "The gateway rejected the stored code. Enter the current one.",
+        "data": {
+          "access_code": "Device Access Code"
         }
       }
     },
     "error": {
       "cannot_connect": "Could not reach the gateway's web interface at that address.",
-      "not_bgw": "That address answered, but not with a BGW gateway's system information page."
+      "not_bgw": "That address answered, but not with a BGW gateway's system information page.",
+      "invalid_auth": "The gateway rejected the Device Access Code.",
+      "no_nat": "The gateway did not show the expected login form or NAT session summary."
     },
     "abort": {
-      "already_configured": "This gateway is already configured (its address was updated).",
-      "reconfigure_successful": "Gateway address updated.",
-      "wrong_device": "That address belongs to a different gateway than this entry."
+      "already_configured": "This gateway is already configured (its address was updated). To add or change the Device Access Code, use Reconfigure.",
+      "reconfigure_successful": "Gateway settings updated.",
+      "wrong_device": "That address belongs to a different gateway than this entry.",
+      "reauth_successful": "Device Access Code updated."
     }
   },
   "options": {
@@ -85,6 +97,15 @@
       },
       "wan_tx_drops": {
         "name": "WAN transmit drops"
+      },
+      "nat_sessions_in_use": {
+        "name": "NAT sessions in use"
+      },
+      "nat_sessions_available": {
+        "name": "NAT sessions available"
+      },
+      "nat_sessions_used": {
+        "name": "NAT sessions used"
       }
     },
     "binary_sensor": {

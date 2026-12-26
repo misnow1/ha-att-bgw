@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from . import BgwConfigEntry
 
-REDACT = {"serial", "mac", "ipv4", "gateway_ipv4", "ipv6", "dns", "host", "ip", "name"}
+REDACT = {"serial", "mac", "ipv4", "gateway_ipv4", "ipv6", "dns", "host", "ip", "name", "access_code"}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: BgwConfigEntry) -> dict[str, Any]:
@@ -18,11 +18,13 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: BgwConf
     devices = list(data.devices.values())
     return async_redact_data(
         {
-            "entry": {"host": entry.data.get("host"), "options": dict(entry.options)},
+            "entry": {"host": entry.data.get("host"), "options": dict(entry.options),
+                      "access_code_set": bool(entry.data.get("access_code"))},
             "sysinfo": {k: v if isinstance(v, (str, int, type(None))) else str(v)
                         for k, v in asdict(data.sysinfo).items()},  # timedelta/datetime -> text
             "broadband": asdict(data.broadband),
             "lan": asdict(data.lan),
+            "nat": asdict(data.nat) if data.nat else None,
             "devices": {
                 "count": len(devices),
                 "online": sum(d.online for d in devices),
