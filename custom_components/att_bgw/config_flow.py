@@ -89,9 +89,10 @@ class BgwConfigFlow(ConfigFlow, domain=DOMAIN):
                 else:
                     title = info.model if info.model in TESTED_MODELS else f"{info.model} (untested model)"
                     return self.async_create_entry(title=title, data=data)
-        default = self._get_reconfigure_entry().data[CONF_HOST] if reconfiguring else DEFAULT_HOST
         if user_input is not None:
             default = user_input[CONF_HOST]
+        else:
+            default = self._get_reconfigure_entry().data[CONF_HOST] if reconfiguring else DEFAULT_HOST
         return self.async_show_form(
             step_id="reconfigure" if reconfiguring else "user",
             data_schema=vol.Schema(
@@ -109,11 +110,22 @@ class BgwConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             entry = self._get_reauth_entry()
+            host = entry.data[CONF_HOST]
             code = user_input[CONF_ACCESS_CODE].strip()
-            if error := await self._check_code(entry.data[CONF_HOST], code):
-                errors["base"] = error
+            try:
+                info = await fetch_sysinfo(async_get_clientsession(self.hass), host)
+            except (aiohttp.ClientResponseError, ParseError):
+                errors["base"] = "not_bgw"
+            except (aiohttp.ClientError, TimeoutError):
+                errors["base"] = "cannot_connect"
             else:
-                return self.async_update_reload_and_abort(entry, data_updates={CONF_ACCESS_CODE: code})
+                # the stored address could belong to another device by now
+                await self.async_set_unique_id(info.serial)
+                self._abort_if_unique_id_mismatch(reason="wrong_device")
+                if error := await self._check_code(host, code):
+                    errors["base"] = error
+                else:
+                    return self.async_update_reload_and_abort(entry, data_updates={CONF_ACCESS_CODE: code})
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=vol.Schema({vol.Required(CONF_ACCESS_CODE): CODE_SELECTOR}),

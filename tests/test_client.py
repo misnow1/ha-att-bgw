@@ -26,6 +26,7 @@ class FakeGateway:
         self.posts: list[dict] = []
         self.sessions = 0
         self.form = True
+        self.keeps_login = True
 
     async def handle(self, request: web.Request) -> web.Response:
         sid = request.cookies.get("SessionID")
@@ -41,7 +42,8 @@ class FakeGateway:
             self.posts.append(form)
             if form["hashpassword"] != hashlib.md5((CODE + "n1").encode()).hexdigest():
                 return web.Response(text=LOCKED_PAGE, content_type="text/html")
-            self.logged_in.add(sid)
+            if self.keeps_login:
+                self.logged_in.add(sid)
             return web.Response(text="welcome", content_type="text/html")
         if page == "login":
             text = f'{c.LOCKED}<input type="hidden" name="nonce" value="n1">' if self.form else LOCKED_PAGE
@@ -104,6 +106,17 @@ def test_rejected_code():
         assert len(gateway.posts) == 1  # no retry
 
     run(scenario, code="wrong")
+
+
+def test_still_locked_after_accepted_login_is_not_a_rejection():
+    async def scenario(gateway, client):
+        gateway.keeps_login = False
+        await raises(c.LoginError, client)
+        assert len(gateway.posts) == 1
+        gateway.keeps_login = True
+        assert await client.fetch_nat_page() == "the table"
+
+    run(scenario)
 
 
 def test_no_login_form():

@@ -30,6 +30,7 @@ from .const import (
     DOMAIN,
     EVENT_NEW_DEVICE,
     NAT_INTERVAL,
+    NAT_TIMEOUT,
     REQUEST_TIMEOUT,
 )
 from .parser import (
@@ -104,6 +105,8 @@ class BgwCoordinator(DataUpdateCoordinator[BgwData]):
         self._nat_due = 0.0  # monotonic
         self._nat_failing = False
         self._nat_rejected = False
+        self._nat_task: asyncio.Task[None] | None = None
+        self._gateway = asyncio.Lock()  # one conversation with the gateway at a time
 
     async def async_load_known(self) -> None:
         stored = await self._store.async_load()
@@ -112,8 +115,9 @@ class BgwCoordinator(DataUpdateCoordinator[BgwData]):
     async def _async_update_data(self) -> BgwData:
         try:
             # one page at a time: the gateway's web server is slow under parallel load
-            pages = {p: await fetch_page(self._session, self.host, p)
-                     for p in ("sysinfo", "broadbandstatistics", "lanstatistics", "devices")}
+            async with self._gateway:
+                pages = {p: await fetch_page(self._session, self.host, p)
+                         for p in ("sysinfo", "broadbandstatistics", "lanstatistics", "devices")}
             sysinfo = parse_sysinfo(pages["sysinfo"])
             broadband = parse_broadband(pages["broadbandstatistics"])
             lan = parse_lan(pages["lanstatistics"])
@@ -126,9 +130,10 @@ class BgwCoordinator(DataUpdateCoordinator[BgwData]):
         data = BgwData(sysinfo, broadband, lan, devices, names={})
         self._rates(data)
         self._boot_time(data)
-        data.nat = await self._read_nat()
+        self._start_nat_read()
         data.names = await self._names(devices)
         await self._detect_new(data)
+        data.nat = self._nat  # last, so a read that finished during the awaits above is included
         return data
 
     # ---- derived values ---------------------------------------------------------
@@ -155,16 +160,24 @@ class BgwCoordinator(DataUpdateCoordinator[BgwData]):
         # page timing jitters by a few seconds; keep the old value unless it really moved
         data.last_boot = previous if previous and abs(boot - previous) < timedelta(minutes=2) else boot
 
-    async def _read_nat(self) -> Nat | None:
-        """The session counts, read less often than the open pages. A failure only affects them."""
-        if self.nat_client is None or self._nat_rejected:
-            return None
-        now = time.monotonic()
-        if now < self._nat_due:
-            return self._nat
-        self._nat_due = now + NAT_INTERVAL - 5  # slack, so poll jitter doesn't add a whole cycle
+    def _start_nat_read(self) -> None:
+        """Read the session counts in the background, less often than the open pages, so a slow
+        table page doesn't hold up this poll or setup."""
+        if self.nat_client is None or self._nat_rejected or time.monotonic() < self._nat_due:
+            return
+        if self._nat_task and not self._nat_task.done():
+            return
+        self._nat_due = time.monotonic() + NAT_INTERVAL - 5  # slack, so poll jitter doesn't add a cycle
+        self._nat_task = self.config_entry.async_create_background_task(
+            self.hass, self._read_nat(), f"{DOMAIN} NAT table", eager_start=False
+        )
+
+    async def _read_nat(self) -> None:
         try:
-            self._nat = parse_nat(await self.nat_client.fetch_nat_page())
+            # one deadline for the whole read, login included: the next poll waits behind it
+            async with self._gateway, asyncio.timeout(NAT_TIMEOUT):
+                page = await self.nat_client.fetch_nat_page()
+            self._nat = parse_nat(page)
         except AccessCodeRejected:
             # no retries with a bad code; the reload after re-authentication starts over
             self._nat, self._nat_rejected = None, True
@@ -179,7 +192,9 @@ class BgwCoordinator(DataUpdateCoordinator[BgwData]):
             if self._nat_failing:
                 _LOGGER.info("Reading the NAT table from %s works again", self.host)
             self._nat_failing = False
-        return self._nat
+        if self.data:
+            self.data.nat = self._nat
+            self.async_update_listeners()
 
     async def _names(self, devices: dict[str, LanDevice]) -> dict[str, str]:
         names = {mac: d.name for mac, d in devices.items() if d.name}

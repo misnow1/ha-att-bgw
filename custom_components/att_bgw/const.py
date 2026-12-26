@@ -16,6 +16,7 @@ DEFAULT_TRACK_NEW = True
 
 REQUEST_TIMEOUT = 20
 NAT_INTERVAL = 300  # seconds
+NAT_TIMEOUT = 60  # nattable.ha lists every session, so it is slow when the table is full
 DNS_CACHE = timedelta(hours=1)
 EVENT_NEW_DEVICE = f"{DOMAIN}_new_device"
 

@@ -98,16 +98,16 @@ SENSORS: tuple[BgwSensorDescription, ...] = (
 NAT_SENSORS: tuple[BgwSensorDescription, ...] = (
     BgwSensorDescription(
         key="nat_sessions_in_use", icon="mdi:swap-horizontal", state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement="sessions", value=lambda d: d.nat.in_use if d.nat else None,
+        native_unit_of_measurement="sessions", value=lambda d: d.nat.in_use,
     ),
     BgwSensorDescription(
         key="nat_sessions_available", icon="mdi:table", state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement="sessions", value=lambda d: d.nat.available if d.nat else None,
+        native_unit_of_measurement="sessions", value=lambda d: d.nat.available,
     ),
     BgwSensorDescription(
         key="nat_sessions_used", icon="mdi:gauge", state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE, suggested_display_precision=1,
-        value=lambda d: d.nat.used_percent if d.nat else None,
+        value=lambda d: d.nat.used_percent,
     ),
 )
 
@@ -117,7 +117,9 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     descriptions = SENSORS + (NAT_SENSORS if coordinator.nat_client else ())
-    async_add_entities(BgwSensor(coordinator, desc) for desc in descriptions)
+    async_add_entities(
+        (BgwNatSensor if desc in NAT_SENSORS else BgwSensor)(coordinator, desc) for desc in descriptions
+    )
 
 
 class BgwSensor(BgwEntity, SensorEntity):
@@ -145,3 +147,9 @@ class BgwSensor(BgwEntity, SensorEntity):
         if self.entity_description.key == "last_boot":
             return {"software_version": d.sysinfo.software_version, "model": d.sysinfo.model}
         return None
+
+
+class BgwNatSensor(BgwSensor):
+    @property
+    def available(self) -> bool:
+        return super().available and self.coordinator.data.nat is not None

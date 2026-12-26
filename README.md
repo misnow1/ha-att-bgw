@@ -37,7 +37,7 @@ The **Device Access Code** (on the gateway's label) is optional and only adds th
 | Name devices from reverse DNS | on | Use this when another server (Pi-hole, AdGuard, a router in IP passthrough) does DHCP and DNS, so the gateway itself doesn't know device names. |
 | Create trackers for newly seen devices | on | New devices still fire the event when this is off. |
 
-To change the address or add the code later, open the integration → ⋮ → **Reconfigure**.
+To change the address or add the code later, open the integration → ⋮ → **Reconfigure**. An empty code field keeps the stored code; to remove it, delete the integration and add it again.
 
 ## Entities
 
@@ -98,7 +98,7 @@ Other models are added with "(untested model)" in their title. If a page layout 
 
 ## How it works
 
-Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and `devices.ha` from `http://<gateway>/cgi-bin/`, one page at a time, because the gateway's web server is slow under parallel requests. With an access code, it also reads `nattable.ha` every 5 minutes (or at the polling interval, if that is longer). The only thing it ever posts is the login form. The login follows [pallemannen/hass-scrape-att-gateway](https://github.com/pallemannen/hass-scrape-att-gateway) (MIT). The parser (`custom_components/att_bgw/parser.py`) has no Home Assistant dependencies and is tested against sanitized pages from a real gateway (`tests/`).
+Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and `devices.ha` from `http://<gateway>/cgi-bin/`, one page at a time, because the gateway's web server is slow under parallel requests. With an access code, it also reads `nattable.ha` every 5 minutes (or at the polling interval, if that is longer), in the background so a slow table page doesn't delay setup. The only thing it ever posts is the login form. The login follows [pallemannen/hass-scrape-att-gateway](https://github.com/pallemannen/hass-scrape-att-gateway) (MIT). The parser (`custom_components/att_bgw/parser.py`) has no Home Assistant dependencies and is tested against sanitized pages from a real gateway (`tests/`).
 
 ## Troubleshooting
 
@@ -106,7 +106,7 @@ Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and 
 |---|---|
 | "Could not reach the gateway" | Wrong address, or Home Assistant is on another network. Open `http://<address>/cgi-bin/sysinfo.ha` in a browser from the same network. |
 | "Not a BGW gateway's system information page" | Something else answered on that address (another router, Pi-hole…). |
-| NAT sensors are unknown, the rest work | The session table could not be read; see the log. If the code was rejected, Home Assistant asks for it again under **Devices & services**. |
+| NAT sensors are unavailable, the rest work | The session table could not be read; see the log. If the code was rejected, Home Assistant asks for it again under **Devices & services**. |
 | Devices show MAC addresses instead of names | The gateway doesn't run DHCP on your network. Keep **reverse DNS** on and make sure your DNS server has PTR records (Pi-hole does, for its DHCP clients). |
 | WAN download/upload unknown | They need two polls; wait one polling interval. After a gateway reboot the counters reset, and that one sample is skipped. |
 

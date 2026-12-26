@@ -13,7 +13,7 @@ import re
 import aiohttp
 
 LOCKED = "Access Code Required"  # served with HTTP 200 by every page you are not logged in for
-NAT_TIMEOUT = 60  # nattable.ha lists every session, so it is slow when the table is full
+REQUEST_TIMEOUT = 60  # per request; the coordinator also limits the whole read
 
 
 class AccessCodeRejected(Exception):
@@ -21,7 +21,7 @@ class AccessCodeRejected(Exception):
 
 
 class LoginError(Exception):
-    """The login page didn't have the expected form."""
+    """Logging in didn't work, for a reason other than a rejected code."""
 
 
 def _nonce(page: str) -> str:
@@ -44,7 +44,7 @@ class GatewayClient:
     async def _request(self, page: str, form: dict[str, str] | None = None) -> str:
         async with self._session.request(
             "POST" if form else "GET", f"{self._base}{page}.ha", data=form,
-            timeout=aiohttp.ClientTimeout(total=NAT_TIMEOUT),
+            timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
         ) as resp:
             resp.raise_for_status()
             return await resp.text(errors="replace")
@@ -70,5 +70,6 @@ class GatewayClient:
         await self._login()
         page = await self._request("nattable")
         if LOCKED in page:
-            raise AccessCodeRejected
+            # the code was accepted, so this is the gateway (rebooted, session dropped), not the code
+            raise LoginError("still locked after an accepted login")
         return page
