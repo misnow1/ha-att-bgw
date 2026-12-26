@@ -38,4 +38,5 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install homeassistant
+      - run: python tests/test_client.py
       - run: python tests/test_boot.py

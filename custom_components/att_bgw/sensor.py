@@ -1,4 +1,5 @@
-"""Gateway sensors: WAN throughput and totals, link, addresses, device counts, last boot."""
+"""Gateway sensors: WAN throughput and totals, link, addresses, device counts, last boot,
+and NAT sessions when the access code is set."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfDataRate, UnitOfInformation
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfDataRate, UnitOfInformation
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -93,11 +94,30 @@ SENSORS: tuple[BgwSensorDescription, ...] = (
     ),
 )
 
+# only with the access code, because the session table is behind it
+NAT_SENSORS: tuple[BgwSensorDescription, ...] = (
+    BgwSensorDescription(
+        key="nat_sessions_in_use", icon="mdi:swap-horizontal", state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement="sessions", value=lambda d: d.nat.in_use if d.nat else None,
+    ),
+    BgwSensorDescription(
+        key="nat_sessions_available", icon="mdi:table", state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement="sessions", value=lambda d: d.nat.available if d.nat else None,
+    ),
+    BgwSensorDescription(
+        key="nat_sessions_used", icon="mdi:gauge", state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE, suggested_display_precision=1,
+        value=lambda d: d.nat.used_percent if d.nat else None,
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: BgwConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    async_add_entities(BgwSensor(entry.runtime_data, desc) for desc in SENSORS)
+    coordinator = entry.runtime_data
+    descriptions = SENSORS + (NAT_SENSORS if coordinator.nat_client else ())
+    async_add_entities(BgwSensor(coordinator, desc) for desc in descriptions)
 
 
 class BgwSensor(BgwEntity, SensorEntity):

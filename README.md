@@ -6,10 +6,11 @@ A Home Assistant integration for AT&T fiber gateways (**BGW210**, likely **BGW32
 
 - **Broadband:** connected or not, WAN **download/upload in Mbit/s**, total data, link speed, WAN IPv4/IPv6, last reboot.
 - **LAN:** link state of each Ethernet port, number of devices online and known.
+- **NAT sessions** (needs the Device Access Code): how full the gateway's session table is.
 - **Presence:** a router-style **device tracker for every device** the gateway has seen.
 - **New devices:** an `att_bgw_new_device` event the first time a new MAC shows up on the network.
 
-It needs **no password, no cloud and no extra Python packages**. The status pages are readable without the device access code, and the integration never changes any settings.
+It needs **no cloud and no extra Python packages**. Everything except the NAT sensors comes from pages that need no password, and the integration never changes any settings.
 
 ## Installation
 
@@ -26,6 +27,8 @@ Copy `custom_components/att_bgw` into `config/custom_components/` and restart.
 
 **Settings → Devices & services → Add integration → AT&T BGW Gateway (Local)**, then enter the gateway's address (default `192.168.1.254`). The integration reads the gateway's system information page to make sure it's a BGW before adding it.
 
+The **Device Access Code** (on the gateway's label) is optional and only adds the NAT session sensors. Home Assistant stores it in plain text in its configuration storage and backups, and the login goes over HTTP on your LAN with an MD5 hash, which is all the gateway offers.
+
 **Options** (integration → ⚙ Configure):
 
 | Option | Default | |
@@ -34,7 +37,7 @@ Copy `custom_components/att_bgw` into `config/custom_components/` and restart.
 | Name devices from reverse DNS | on | Use this when another server (Pi-hole, AdGuard, a router in IP passthrough) does DHCP and DNS, so the gateway itself doesn't know device names. |
 | Create trackers for newly seen devices | on | New devices still fire the event when this is off. |
 
-To change the address later, open the integration → ⋮ → **Reconfigure**.
+To change the address or add the code later, open the integration → ⋮ → **Reconfigure**.
 
 ## Entities
 
@@ -50,6 +53,7 @@ On the gateway device:
 | WAN IPv4 address | diagnostic; attributes: gateway, DNS, MTU, network type |
 | WAN IPv6 address | diagnostic, disabled by default |
 | Last boot | diagnostic timestamp |
+| NAT sessions in use / available / used % | needs the access code; read every 5 minutes. "Available" is the gateway's word for the size of the table, not the free slots |
 | LAN port 1-4 (binary sensors) | diagnostic; link state and speed |
 | WAN receive/transmit errors and drops | diagnostic, disabled by default |
 
@@ -94,7 +98,7 @@ Other models are added with "(untested model)" in their title. If a page layout 
 
 ## How it works
 
-Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and `devices.ha` from `http://<gateway>/cgi-bin/`, one page at a time, because the gateway's web server is slow under parallel requests. The parser (`custom_components/att_bgw/parser.py`) has no Home Assistant dependencies and is tested against sanitized pages from a real gateway (`tests/`).
+Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and `devices.ha` from `http://<gateway>/cgi-bin/`, one page at a time, because the gateway's web server is slow under parallel requests. With an access code, it also reads `nattable.ha` every 5 minutes (or at the polling interval, if that is longer). The only thing it ever posts is the login form. The login follows [pallemannen/hass-scrape-att-gateway](https://github.com/pallemannen/hass-scrape-att-gateway) (MIT). The parser (`custom_components/att_bgw/parser.py`) has no Home Assistant dependencies and is tested against sanitized pages from a real gateway (`tests/`).
 
 ## Troubleshooting
 
@@ -102,6 +106,7 @@ Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and 
 |---|---|
 | "Could not reach the gateway" | Wrong address, or Home Assistant is on another network. Open `http://<address>/cgi-bin/sysinfo.ha` in a browser from the same network. |
 | "Not a BGW gateway's system information page" | Something else answered on that address (another router, Pi-hole…). |
+| NAT sensors are unknown, the rest work | The session table could not be read; see the log. If the code was rejected, Home Assistant asks for it again under **Devices & services**. |
 | Devices show MAC addresses instead of names | The gateway doesn't run DHCP on your network. Keep **reverse DNS** on and make sure your DNS server has PTR records (Pi-hole does, for its DHCP clients). |
 | WAN download/upload unknown | They need two polls; wait one polling interval. After a gateway reboot the counters reset, and that one sample is skipped. |
 

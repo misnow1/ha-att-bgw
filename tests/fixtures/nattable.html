@@ -1,0 +1,43 @@
+<html><head><title>NAT Table</title></head><body>
+<h1>NAT Table</h1>
+<form method="post" action="/cgi-bin/nattable.ha">
+<input type="hidden" name="nonce" value="0000" />
+<input type="submit" name="Reset" class="cssbtn" value="Reset All Sessions" />
+<table class="table60" summary="This table displays a summary of session information.">
+  <tr>
+    <th scope="row" nowrap="nowrap">Total sessions available</th>
+    <td>8192
+</td></tr>
+  <tr>
+     <th scope="row">Total sessions in use</th>
+     <td>510
+</td></tr>
+  <tr>
+    <th scope="row"><label for="nattablesource">Select display option</label></th>
+    <td><select id="nattablesource" name="client"><option value="all" selected="selected">All</option>
+<option value="203.0.113.10">203.0.113.10</option></select></td></tr>
+</table>
+<table class="grid table100" summary="Summary of nattable connections">
+  <thead><tr>
+<th scope="col">IP Family</th>
+<th scope="col">Protocol</th>
+<th scope="col">Protocol Number</th>
+<th scope="col">Lifetime</th>
+<th scope="col">TCP State</th>
+<th scope="col">Source Address</th>
+<th scope="col">Source Port</th>
+<th scope="col">Destination Address</th>
+<th scope="col">Destination Port</th>
+<th scope="col">NAT Source Address</th>
+<th scope="col">NAT Source Port</th>
+<th scope="col">NAT Destination Address</th>
+<th scope="col">NAT Destination Port</th>
+<th scope="col">Bidirectional</th>
+  </tr></thead>
+  <tbody>
+<tr class="a"><td>ipv4</td><td>tcp</td><td>6</td><td>13849</td><td>ESTABLISHED</td><td>10.20.30.1</td><td>40001</td><td>198.51.100.1</td><td>443</td><td>203.0.113.10</td><td>40001</td><td>198.51.100.1</td><td>443</td><td>*</td></tr>
+<tr class="b"><td>ipv4</td><td>tcp</td><td>6</td><td>13849</td><td>ESTABLISHED</td><td>10.20.30.2</td><td>40002</td><td>198.51.100.2</td><td>443</td><td>203.0.113.10</td><td>40002</td><td>198.51.100.2</td><td>443</td><td>*</td></tr>
+<tr class="a"><td>ipv4</td><td>tcp</td><td>6</td><td>13849</td><td>ESTABLISHED</td><td>10.20.30.3</td><td>40003</td><td>198.51.100.3</td><td>443</td><td>203.0.113.10</td><td>40003</td><td>198.51.100.3</td><td>443</td><td>*</td></tr>
+  </tbody>
+</table>
+</form></body></html>

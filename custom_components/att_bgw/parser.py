@@ -1,11 +1,13 @@
 """Parse the AT&T BGW gateway's status pages (/cgi-bin/*.ha). No Home Assistant imports,
 so the parser can be tested on its own (tools/test_parser.py).
 
-The pages need no login (only changing settings needs the device access code):
+Most pages need no login:
     sysinfo.ha              model, serial, firmware, uptime
     broadbandstatistics.ha  WAN state, addresses, link speed, byte/error counters
     lanstatistics.ha        LAN ports, active/inactive device counts
     devices.ha              every LAN device the gateway has seen
+One needs the device access code (see client.py):
+    nattable.ha             NAT session table
 All of them are <table summary="..."> blocks of <th>label</th><td>value</td> rows.
 """
 
@@ -256,3 +258,29 @@ def parse_devices(page: str) -> list[LanDevice]:
     if not devices and "LAN-side device" not in page:
         raise ParseError("devices.ha: no device table")
     return devices
+
+
+# ---- nattable.ha -------------------------------------------------------------
+
+
+@dataclass
+class Nat:
+    available: int  # the gateway's "Total sessions available": the size of the table, not free slots
+    in_use: int
+
+    @property
+    def used_percent(self) -> float:
+        return round(self.in_use * 100 / self.available, 1)
+
+
+def parse_nat(page: str) -> Nat:
+    # Only the summary table is parsed: the list below it has one row per session, thousands when full.
+    for m in _TABLE_RE.finditer(page):
+        if "summary of session information" in m.group("attrs").lower():
+            info = _kv(next(iter(tables(m.group(0)).values())))
+            available = _int(info.get("Total sessions available"))
+            in_use = _int(info.get("Total sessions in use"))
+            if available and in_use is not None:
+                return Nat(available, in_use)
+            break
+    raise ParseError("nattable.ha: no session summary")

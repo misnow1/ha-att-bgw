@@ -19,12 +19,15 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 ROOT = Path(__file__).resolve().parent.parent
 SRC = Path(os.environ.get("BOOT_SRC", ROOT / "custom_components"))
 DOMAIN = "att_bgw"
+CODE = "boot-test-code"
 problems: list[str] = []
+logged: list[str] = []
 
 
 class Collect(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         msg = record.getMessage()
+        logged.append(msg)
         if record.levelno >= logging.WARNING and DOMAIN in msg + record.name and "has not been tested" not in msg:
             problems.append(f"{record.levelname}: {msg[:400]}")
 
@@ -80,6 +83,7 @@ async def check_rename_and_reload(hass: core.HomeAssistant, entry: config_entrie
 def run(main) -> None:
     logging.getLogger().addHandler(Collect())
     logging.getLogger().setLevel(logging.WARNING)
+    logging.getLogger(f"custom_components.{DOMAIN}").setLevel(logging.DEBUG)
     config_dir = Path(tempfile.mkdtemp())
     try:
         shutil.copytree(SRC / DOMAIN, config_dir / "custom_components" / DOMAIN, ignore=shutil.ignore_patterns("__pycache__"))
@@ -98,6 +102,101 @@ def run(main) -> None:
     print("boot test passed")
 
 
+def state(hass: core.HomeAssistant, entry: config_entries.ConfigEntry, key: str) -> str | None:
+    ent = next((e for e in entities(hass, entry) if e.unique_id.endswith(f"_{key}")), None)
+    return hass.states.get(ent.entity_id).state if ent else None
+
+
+def reauth_flows(hass: core.HomeAssistant) -> list:
+    return [f for f in hass.config_entries.flow.async_progress() if f["context"]["source"] == "reauth"]
+
+
+def expect_problem(text: str) -> None:
+    """Drop a warning the scenario is meant to cause, and fail if it never appeared."""
+    found = [p for p in problems if text in p]
+    fail_if(not found, f"expected a warning containing {text!r}")
+    for p in found:
+        problems.remove(p)
+
+
+async def check_nat(hass: core.HomeAssistant, fixtures: Path) -> None:
+    """Config flow, NAT sensors, a failing NAT page, a rejected code and re-authentication."""
+    gateway = {"code": CODE, "broken": False, "reads": 0}
+
+    async def fetch_nat_page(client) -> str:
+        gateway["reads"] += 1
+        if client._code != gateway["code"]:
+            raise AccessCodeRejected
+        if gateway["broken"]:
+            raise TimeoutError
+        return (fixtures / "nattable.html").read_text()
+
+    from custom_components.att_bgw.client import AccessCodeRejected, GatewayClient
+    from custom_components.att_bgw.diagnostics import async_get_config_entry_diagnostics
+
+    flow = hass.config_entries.flow
+    with patch.object(GatewayClient, "fetch_nat_page", fetch_nat_page):
+        form = await flow.async_init(DOMAIN, context={"source": "user"})
+        result = await flow.async_configure(form["flow_id"], {"host": "gw.test", "access_code": "wrong"})
+        fail_if(result.get("errors") != {"base": "invalid_auth"}, f"wrong code in setup gave {result}")
+        result = await flow.async_configure(form["flow_id"], {"host": "gw.test", "access_code": CODE})
+        await hass.async_block_till_done()
+        fail_if(result["type"] != "create_entry", f"setup with a code gave {result['type']}")
+        entry = result["result"]
+        got = [state(hass, entry, f"nat_sessions_{k}") for k in ("in_use", "available", "used")]
+        fail_if(got != ["510", "8192", "6.2"], f"NAT sensor states {got}")
+
+        coordinator = entry.runtime_data
+        reads = gateway["reads"]
+        await coordinator.async_refresh()
+        fail_if(gateway["reads"] != reads, "NAT table read again before its interval")
+
+        dump = json.dumps(await async_get_config_entry_diagnostics(hass, entry), default=str)
+        fail_if(CODE in dump, "diagnostics contain the access code")
+        fail_if('"in_use": 510' not in dump, "diagnostics lack the NAT counts")
+
+        gateway["broken"] = True
+        coordinator._nat_due = 0
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        fail_if(state(hass, entry, "nat_sessions_in_use") != "unknown", "stale NAT value after a failure")
+        fail_if(state(hass, entry, "devices_online") in (None, "unavailable"), "NAT failure hit other sensors")
+        fail_if(bool(reauth_flows(hass)), "a timeout started re-authentication")
+        expect_problem("Could not read the NAT table")
+
+        gateway.update(broken=False, code="changed")
+        coordinator._nat_due = 0
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        reads = gateway["reads"]
+        coordinator._nat_due = 0
+        await coordinator.async_refresh()
+        fail_if(gateway["reads"] != reads, "retried after the code was rejected")
+        fail_if(state(hass, entry, "devices_online") in (None, "unavailable"), "rejected code hit other sensors")
+        fail_if(len(reauth_flows(hass)) != 1, "no re-authentication asked for")
+        expect_problem("rejected the Device Access Code")
+
+        await flow.async_configure(reauth_flows(hass)[0]["flow_id"], {"access_code": "changed"})
+        await hass.async_block_till_done()
+        fail_if(state(hass, entry, "nat_sessions_in_use") != "510", "NAT sensors did not recover")
+
+        form = await flow.async_init(DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id})
+        result = await flow.async_configure(form["flow_id"], {"host": "gw.test"})
+        await hass.async_block_till_done()
+        fail_if(result.get("reason") != "reconfigure_successful", f"reconfigure gave {result}")
+        fail_if(entry.data.get("access_code") != "changed", "reconfigure without a code lost the stored one")
+
+        options = await hass.config_entries.options.async_init(entry.entry_id)
+        before = entry.runtime_data
+        await hass.config_entries.options.async_configure(
+            options["flow_id"], {"scan_interval": 120, "reverse_dns": False, "track_new_devices": True}
+        )
+        await hass.async_block_till_done()
+        fail_if(entry.runtime_data is before, "changing options did not reload")
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+
+
 async def main(config_dir: Path) -> None:
     fixtures = ROOT / "tests" / "fixtures"
 
@@ -107,7 +206,14 @@ async def main(config_dir: Path) -> None:
     hass = await start_hass(config_dir)
     entry = make_entry({"host": "gw.test"}, {"reverse_dns": False})
     coordinator = "custom_components.att_bgw.coordinator"
-    with patch(f"{coordinator}.fetch_page", fetch_page), patch(f"{coordinator}.async_get_clientsession", MagicMock()):
+    flow = "custom_components.att_bgw.config_flow"
+    with (
+        patch(f"{coordinator}.fetch_page", fetch_page),
+        patch(f"{coordinator}.async_get_clientsession", MagicMock()),
+        patch(f"{coordinator}.async_create_clientsession", MagicMock()),
+        patch(f"{flow}.async_get_clientsession", MagicMock()),
+        patch(f"{flow}.async_create_clientsession", MagicMock()),
+    ):
         await hass.config_entries.async_add(entry)
         await hass.async_block_till_done()
         for domain in ("sensor", "binary_sensor"):
@@ -125,7 +231,11 @@ async def main(config_dir: Path) -> None:
             after = {d.id: d.name for d in devices(hass, entry)}
             fail_if(after != names, "device names changed when the hostnames went away")
         await check_rename_and_reload(hass, entry)
-        await hass.config_entries.async_unload(entry.entry_id)
+        fail_if(state(hass, entry, "nat_sessions_in_use") is not None, "NAT sensors without an access code")
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+        await check_nat(hass, fixtures)
+        fail_if(any(CODE in line for line in logged), "the access code was logged")
     await hass.async_stop(force=True)
 
 
