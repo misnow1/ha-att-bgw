@@ -9,13 +9,14 @@ CONF_SCAN_INTERVAL = "scan_interval"
 CONF_REVERSE_DNS = "reverse_dns"
 CONF_TRACK_NEW = "track_new_devices"
 CONF_ACCESS_CODE = "access_code"
+CONF_NAT_INTERVAL = "nat_interval"
 
 DEFAULT_SCAN_INTERVAL = 60  # seconds
 DEFAULT_REVERSE_DNS = True
 DEFAULT_TRACK_NEW = True
 
 REQUEST_TIMEOUT = 20
-NAT_INTERVAL = 300  # seconds
+DEFAULT_NAT_INTERVAL = 300  # seconds
 NAT_TIMEOUT = 60  # nattable.ha lists every session, so it is slow when the table is full
 DNS_CACHE = timedelta(hours=1)
 EVENT_NEW_DEVICE = f"{DOMAIN}_new_device"

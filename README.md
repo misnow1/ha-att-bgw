@@ -6,7 +6,7 @@ A Home Assistant integration for AT&T fiber gateways (**BGW210**, likely **BGW32
 
 - **Broadband:** connected or not, WAN **download/upload in Mbit/s**, total data, link speed, WAN IPv4/IPv6, last reboot.
 - **LAN:** link state of each Ethernet port, number of devices online and known.
-- **NAT sessions** (needs the Device Access Code): how full the gateway's session table is.
+- **NAT sessions** (needs the Device Access Code): how full the gateway's session table is, what is in it and how fast it turns over.
 - **Presence:** a router-style **device tracker for every device** the gateway has seen.
 - **New devices:** an `att_bgw_new_device` event the first time a new MAC shows up on the network.
 
@@ -36,6 +36,7 @@ The **Device Access Code** (on the gateway's label) is optional and only adds th
 | Polling interval | 60 s | 15-3600 s. Each poll reads four pages, about 140 KB in total. |
 | Name devices from reverse DNS | on | Use this when another server (Pi-hole, AdGuard, a router in IP passthrough) does DHCP and DNS, so the gateway itself doesn't know device names. |
 | Create trackers for newly seen devices | on | New devices still fire the event when this is off. |
+| NAT table interval | 300 s | 60-3600 s, shown only with an access code. The table is read on the first poll after this time. |
 
 To change the address or add the code later, open the integration → ⋮ → **Reconfigure**. An empty code field keeps the stored code; to remove it, delete the integration and add it again.
 
@@ -53,9 +54,22 @@ On the gateway device:
 | WAN IPv4 address | diagnostic; attributes: gateway, DNS, MTU, network type |
 | WAN IPv6 address | diagnostic, disabled by default |
 | Last boot | diagnostic timestamp |
-| NAT sessions in use / available / used % | needs the access code; read about every 5 minutes. "Available" is the gateway's word for the size of the table, not the free slots |
+| NAT sessions in use / available / used % | needs the access code; read about every 5 minutes by default. "Available" is the gateway's word for the size of the table, not the free slots |
+| NAT sessions TCP / UDP / other protocols | counts from the session list |
+| NAT sessions IPv4 / IPv6 | counts from the session list |
+| NAT TCP *state* (e.g. NAT TCP ESTABLISHED) | one sensor per TCP state, created the first time the gateway lists it; 0 while no session is in it |
+| NAT sessions opened / closed | running totals of sessions that appeared and disappeared between reads |
+| NAT sessions opened per minute | between the last two reads |
+| NAT busiest destination port | for example `443/tcp`; the top 10 with their session counts are in the `ports` attribute |
 | LAN port 1-4 (binary sensors) | diagnostic; link state and speed |
 | WAN receive/transmit errors and drops | diagnostic, disabled by default |
+
+### NAT session churn
+
+The gateway only shows the table as it is now, so churn is found by comparing each read with the one before:
+
+- It is a **lower bound**. A session that opens and closes between two reads is never seen. A shorter NAT table interval misses fewer.
+- The opened and closed totals start again at 0 when the gateway reboots, and also when the integration reloads or Home Assistant restarts. Home Assistant's long-term statistics carry on across those resets, so use them to compare over long periods.
 
 ### Device trackers
 
@@ -98,7 +112,7 @@ Other models are added with "(untested model)" in their title. If a page layout 
 
 ## How it works
 
-Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and `devices.ha` from `http://<gateway>/cgi-bin/`, one page at a time, because the gateway's web server is slow under parallel requests. With an access code, it also reads `nattable.ha` on the first poll after 5 minutes have passed (so every 5 minutes at the default interval), in the background so a slow table page doesn't delay setup. The only thing it ever posts is the login form. The login follows [pallemannen/hass-scrape-att-gateway](https://github.com/pallemannen/hass-scrape-att-gateway) (MIT). The parser (`custom_components/att_bgw/parser.py`) has no Home Assistant dependencies and is tested against sanitized pages from a real gateway (`tests/`).
+Every poll reads `sysinfo.ha`, `broadbandstatistics.ha`, `lanstatistics.ha` and `devices.ha` from `http://<gateway>/cgi-bin/`, one page at a time, because the gateway's web server is slow under parallel requests. With an access code, it also reads `nattable.ha` on the first poll after 5 minutes have passed (so every 5 minutes with the default settings; the NAT table interval is an option), in the background so a slow table page doesn't delay setup. The only thing it ever posts is the login form. The login follows [pallemannen/hass-scrape-att-gateway](https://github.com/pallemannen/hass-scrape-att-gateway) (MIT). The parser (`custom_components/att_bgw/parser.py`) has no Home Assistant dependencies and is tested against sanitized pages from a real gateway (`tests/`).
 
 ## Troubleshooting
 

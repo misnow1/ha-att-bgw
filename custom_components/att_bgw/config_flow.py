@@ -25,10 +25,12 @@ from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, Tex
 from .client import AccessCodeRejected, GatewayClient, LoginError
 from .const import (
     CONF_ACCESS_CODE,
+    CONF_NAT_INTERVAL,
     CONF_REVERSE_DNS,
     CONF_SCAN_INTERVAL,
     CONF_TRACK_NEW,
     DEFAULT_HOST,
+    DEFAULT_NAT_INTERVAL,
     DEFAULT_REVERSE_DNS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TRACK_NEW,
@@ -148,6 +150,11 @@ class BgwOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             return self.async_create_entry(data=user_input)
         o = self.config_entry.options
+        nat = {}
+        if self.config_entry.data.get(CONF_ACCESS_CODE):
+            nat[vol.Required(CONF_NAT_INTERVAL, default=o.get(CONF_NAT_INTERVAL, DEFAULT_NAT_INTERVAL))] = (
+                vol.All(vol.Coerce(int), vol.Range(min=60, max=3600))
+            )
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -156,6 +163,7 @@ class BgwOptionsFlow(OptionsFlowWithReload):
                         vol.All(vol.Coerce(int), vol.Range(min=15, max=3600)),
                     vol.Required(CONF_REVERSE_DNS, default=o.get(CONF_REVERSE_DNS, DEFAULT_REVERSE_DNS)): bool,
                     vol.Required(CONF_TRACK_NEW, default=o.get(CONF_TRACK_NEW, DEFAULT_TRACK_NEW)): bool,
+                    **nat,
                 }
             ),
         )

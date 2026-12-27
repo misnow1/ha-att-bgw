@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -205,9 +206,69 @@ async def refresh_nat_without_waiting(coordinator) -> None:
     await asyncio.sleep(0.05)  # let the read reach the gateway
 
 
+async def check_nat_table(hass: core.HomeAssistant, entry: config_entries.ConfigEntry, gateway: dict, original: str) -> None:
+    """The session list sensors: counts, TCP states, churn, a broken list and a gateway reboot."""
+    def got(*keys: str) -> list[str | None]:
+        return [state(hass, entry, k) for k in keys]
+
+    coordinator = entry.runtime_data
+    counts = got(*(f"nat_sessions_{k}" for k in ("tcp", "udp", "other", "ipv4", "ipv6", "opened", "closed")))
+    fail_if(counts != ["5", "3", "1", "7", "2", "0", "0"], f"NAT table sensor states {counts}")
+    fail_if(got("nat_sessions_opened_per_minute") != ["unknown"], "churn rate known after one read")
+    fail_if(got("nat_top_port", "nat_tcp_state_established", "nat_tcp_state_time_wait") != ["443/tcp", "4", "1"],
+            "wrong top port or TCP state counts")
+
+    # one session gone, one new, and a state not seen before
+    gateway["page"] = original.replace("TIME_WAIT", "FIN_WAIT").replace("40004", "41004")
+    await refresh_nat(hass, coordinator)
+    churn = got("nat_sessions_opened", "nat_sessions_closed", "nat_tcp_state_fin_wait", "nat_tcp_state_time_wait")
+    fail_if(churn != ["1", "1", "1", "0"], f"after a changed table {churn}")
+    fail_if(got("nat_sessions_opened_per_minute") in (["unknown"], ["0.0"]), "no churn rate after two reads")
+
+    # a state seen before keeps its sensor, at 0, after a reload without it
+    gateway["page"] = original
+    await hass.config_entries.async_reload(entry.entry_id)
+    await settle(hass)
+    fail_if(got("nat_tcp_state_fin_wait") != ["0"], f"FIN_WAIT after a reload {got('nat_tcp_state_fin_wait')}")
+    coordinator = entry.runtime_data
+
+    # only the session list broken: the summary sensors stay
+    gateway["page"] = original.replace("nattable connections", "moved")
+    await refresh_nat(hass, coordinator)
+    fail_if(got("nat_sessions_in_use", "nat_sessions_tcp", "nat_tcp_state_established")
+            != ["510", "unavailable", "unavailable"], "wrong sensors after a broken session list")
+    expect_problem("Could not read the NAT session list")
+    gateway["page"] = original.replace("40004", "42004")
+    await refresh_nat(hass, coordinator)
+    fail_if(got("nat_sessions_tcp", "nat_sessions_opened") != ["5", "1"], "session list did not recover")
+
+    rebooted = (ROOT / "tests/fixtures/sysinfo.html").read_text(errors="replace")
+    rebooted = rebooted.replace("05:00:30:14", "00:00:01:00")
+
+    async def after_reboot(session, host: str, page: str) -> str:
+        return rebooted if page == "sysinfo" else (ROOT / "tests/fixtures" / f"{page}.html").read_text(errors="replace")
+
+    with patch("custom_components.att_bgw.coordinator.fetch_page", after_reboot):
+        await coordinator.async_refresh()
+        await settle(hass)
+    fail_if(got("nat_sessions_opened", "nat_sessions_closed") != ["0", "0"], "churn totals kept over a reboot")
+    gateway["page"] = original
+    await coordinator.async_refresh()
+
+    # the interval option
+    options = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        options["flow_id"], {"scan_interval": 60, "reverse_dns": False, "track_new_devices": True, "nat_interval": 900}
+    )
+    await settle(hass)
+    wait = entry.runtime_data._nat_due - time.monotonic()
+    fail_if(not 800 < wait <= 895, f"NAT interval option not used, next read in {wait:.0f} s")
+
+
 async def check_nat(hass: core.HomeAssistant, fixtures: Path, factory: MagicMock) -> None:
     """Config flow, NAT sensors, a failing NAT page, a rejected code and re-authentication."""
-    gateway = {"code": CODE, "broken": False, "reads": 0, "hold": None}
+    original = (fixtures / "nattable.html").read_text()
+    gateway = {"code": CODE, "broken": False, "reads": 0, "hold": None, "page": original}
 
     async def fetch_nat_page(client) -> str:
         gateway["reads"] += 1
@@ -220,7 +281,7 @@ async def check_nat(hass: core.HomeAssistant, fixtures: Path, factory: MagicMock
             raise AccessCodeRejected
         if gateway["broken"]:
             raise TimeoutError
-        return (fixtures / "nattable.html").read_text()
+        return gateway["page"]
 
     from custom_components.att_bgw.client import AccessCodeRejected, GatewayClient
     from custom_components.att_bgw.diagnostics import async_get_config_entry_diagnostics
@@ -237,6 +298,8 @@ async def check_nat(hass: core.HomeAssistant, fixtures: Path, factory: MagicMock
         got = [state(hass, entry, f"nat_sessions_{k}") for k in ("in_use", "available", "used")]
         fail_if(got != ["510", "8192", "6.2"], f"NAT sensor states {got}")
 
+        await check_nat_table(hass, entry, gateway, original)
+
         coordinator = entry.runtime_data
         reads = gateway["reads"]
         await coordinator.async_refresh()
@@ -245,6 +308,8 @@ async def check_nat(hass: core.HomeAssistant, fixtures: Path, factory: MagicMock
         dump = json.dumps(await async_get_config_entry_diagnostics(hass, entry), default=str)
         fail_if(CODE in dump, "diagnostics contain the access code")
         fail_if('"in_use": 510' not in dump, "diagnostics lack the NAT counts")
+        fail_if('"ipv6_sessions": 2' not in dump, "diagnostics lack the NAT table counts")
+        fail_if("198.51.100." in dump or "2001:db8:1:" in dump, "diagnostics contain session addresses")
 
         # a slow table page must not hold up the other sensors
         gateway["hold"] = asyncio.Event()

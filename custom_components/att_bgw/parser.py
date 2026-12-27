@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import html
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 _TABLE_RE = re.compile(r"<table(?P<attrs>[^>]*)>(?P<body>.*?)</table>", re.S | re.I)
 _SUMMARY_RE = re.compile(r'summary="([^"]*)"', re.I)
@@ -284,3 +286,95 @@ def parse_nat(page: str) -> Nat:
                 return Nat(available, in_use)
             break
     raise ParseError("nattable.ha: no session summary")
+
+
+# column headers of the session list; together these identify a session
+_KEY_COLUMNS = (
+    "IP Family", "Protocol Number", "Source Address", "Source Port", "Destination Address", "Destination Port",
+    "NAT Source Address", "NAT Source Port", "NAT Destination Address", "NAT Destination Port",
+)
+
+
+class NatSession(NamedTuple):
+    family: str  # "ipv4" / "ipv6"
+    protocol: str  # "tcp" / "udp" ...
+    tcp_state: str  # "ESTABLISHED" ...; empty for other protocols
+    port: str  # destination port
+    key: tuple[str, ...]  # without lifetime and state, which change while a session lives
+
+
+@dataclass
+class NatTable:
+    """What the session list is made of. The field names avoid the ones diagnostics redacts."""
+
+    tcp: int
+    udp: int
+    other: int
+    ipv4_sessions: int
+    ipv6_sessions: int
+    tcp_states: dict[str, int]
+    top_ports: list[tuple[str, int]]  # ("443/tcp", sessions), busiest first; TCP and UDP only
+
+
+def _cell(fragment: str) -> str:
+    # text() is too slow for every cell of a full table
+    return text(fragment) if "<" in fragment else html.unescape(fragment).strip()
+
+
+def _state(value: str) -> str:
+    """'syn-sent' -> 'SYN_SENT', so it can go into an entity ID and back; '' if it isn't a name."""
+    if not any(c.isalpha() for c in value):
+        return ""
+    return re.sub(r"[^A-Z0-9]+", "_", value.upper()).strip("_")
+
+
+def parse_nat_sessions(page: str) -> list[NatSession]:
+    """One entry per row of the session list. Slow on a full table: run it outside the event loop."""
+    body = next(
+        (m.group("body") for m in _TABLE_RE.finditer(page)
+         if "nattable connections" in m.group("attrs").lower()),
+        None,
+    )
+    if body is None:
+        raise ParseError("nattable.ha: no session list")
+    rows = _ROW_RE.finditer(body)
+    header = next(rows, None)
+    columns = {text(c): i for i, c in enumerate(_CELL_RE.findall(header.group(1)))} if header else {}
+    wanted = ("Protocol", "TCP State", *_KEY_COLUMNS)
+    if missing := [name for name in wanted if name not in columns]:
+        raise ParseError(f"nattable.ha: session list lacks {', '.join(missing)}")
+    protocol_at, state_at, port_at = (columns[n] for n in ("Protocol", "TCP State", "Destination Port"))
+    family_at = columns["IP Family"]
+    key_at = [columns[n] for n in _KEY_COLUMNS]
+    sessions: list[NatSession] = []
+    for row in rows:
+        cells = _CELL_RE.findall(row.group(1))
+        if len(cells) < len(columns):
+            continue
+        cells = [_cell(c) for c in cells]
+        protocol = cells[protocol_at].lower()
+        sessions.append(NatSession(
+            family=cells[family_at].lower(),
+            protocol=protocol,
+            tcp_state=_state(cells[state_at]) if protocol == "tcp" else "",
+            port=cells[port_at],
+            key=tuple(cells[i] for i in key_at),
+        ))
+    if not sessions and parse_nat(page).in_use:
+        raise ParseError("nattable.ha: sessions in use, but none listed")
+    return sessions
+
+
+def summarize_nat(sessions: list[NatSession], top: int = 10) -> NatTable:
+    protocols = Counter(s.protocol for s in sessions)
+    families = Counter(s.family for s in sessions)
+    ports = Counter(f"{s.port}/{s.protocol}" for s in sessions if s.protocol in ("tcp", "udp"))
+    return NatTable(
+        tcp=protocols["tcp"],
+        udp=protocols["udp"],
+        other=len(sessions) - protocols["tcp"] - protocols["udp"],
+        ipv4_sessions=families["ipv4"],
+        ipv6_sessions=families["ipv6"],
+        tcp_states=dict(Counter(s.tcp_state for s in sessions if s.tcp_state)),
+        top_ports=sorted(ports.items(), key=lambda x: (-x[1], x[0]))[:top],
+    )
