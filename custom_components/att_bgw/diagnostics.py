@@ -25,6 +25,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: BgwConf
             "broadband": asdict(data.broadband),
             "lan": asdict(data.lan),
             "nat": asdict(data.nat) if data.nat else None,
+            "nat_table": asdict(data.nat_table) if data.nat_table else None,  # counts only, no addresses
             "devices": {
                 "count": len(devices),
                 "online": sum(d.online for d in devices),

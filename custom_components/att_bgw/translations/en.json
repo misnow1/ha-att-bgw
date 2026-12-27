@@ -45,11 +45,13 @@
         "data": {
           "scan_interval": "Polling interval (seconds)",
           "reverse_dns": "Name devices from reverse DNS",
-          "track_new_devices": "Create trackers for newly seen devices"
+          "track_new_devices": "Create trackers for newly seen devices",
+          "nat_interval": "NAT table interval (seconds)"
         },
         "data_description": {
           "reverse_dns": "Useful when another server (e.g. Pi-hole) does DHCP and DNS, so the gateway itself doesn't know device names.",
-          "track_new_devices": "New devices still fire the att_bgw_new_device event when this is off."
+          "track_new_devices": "New devices still fire the att_bgw_new_device event when this is off.",
+          "nat_interval": "How often the session table is read, on the first poll after this time. A shorter interval misses fewer short-lived sessions but loads the gateway more."
         }
       }
     }
@@ -106,6 +108,36 @@
       },
       "nat_sessions_used": {
         "name": "NAT sessions used"
+      },
+      "nat_sessions_tcp": {
+        "name": "NAT sessions TCP"
+      },
+      "nat_sessions_udp": {
+        "name": "NAT sessions UDP"
+      },
+      "nat_sessions_other": {
+        "name": "NAT sessions other protocols"
+      },
+      "nat_sessions_ipv4": {
+        "name": "NAT sessions IPv4"
+      },
+      "nat_sessions_ipv6": {
+        "name": "NAT sessions IPv6"
+      },
+      "nat_sessions_opened": {
+        "name": "NAT sessions opened"
+      },
+      "nat_sessions_closed": {
+        "name": "NAT sessions closed"
+      },
+      "nat_sessions_opened_per_minute": {
+        "name": "NAT sessions opened per minute"
+      },
+      "nat_top_port": {
+        "name": "NAT busiest destination port"
+      },
+      "nat_tcp_state": {
+        "name": "NAT TCP {state}"
       }
     },
     "binary_sensor": {
